@@ -121,6 +121,8 @@ Exit when pressure exceeds threshold.
 - Ramp phase completion (ensure pressure build is complete)
 - Moving to next phase once target pressure reached
 
+> **Don't put a low pressure exit on the very first phase.** Residual boiler pressure (2–3+ bar after a flush or previous shot) can satisfy it at t=0 and skip the phase. Put a ~2 s time-only prefill in front. See "Firmware behaviors observed on-device" in `knowledge/GAGGIMATE_PROFILE_CREATION_GUIDE.md`.
+
 ```json
 "targets": [
   {
