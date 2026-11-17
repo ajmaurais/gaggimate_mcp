@@ -172,6 +172,8 @@ Bloom absorption flow inflates `total_volume_ml` and can trigger a misleadingly 
 
 ### Temperature Anomalies
 
+> **Single-boiler caveat (Gaggia Classic Pro, Rancilio Silvia):** the probe sits on the boiler near the water inlet, so swings *during* the shot (drop, drift up, rebound) are a sensor artifact of incoming cold water, not the brew-water temperature. On these machines, judge only the temperature *before the shot starts* (stable at setpoint = heat-soaked). Ignore the in-shot rows below unless the pre-shot reading was also off. See CLAUDE.md "Important Notes".
+
 | Pattern | Telemetry Signature | Likely Cause | Taste Impact | Fix |
 |---------|---------------------|--------------|--------------|-----|
 | **Cold start** | Begins >3°C below target | Insufficient pre-heat | Sour, under-extracted | Longer warm-up, flush before shot |
