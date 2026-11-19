@@ -30,8 +30,10 @@ Stop conditions (targets) allow a phase to exit early when a condition is met. W
 
 | Field | Type | Required | Description | Valid Values |
 |-------|------|----------|-------------|--------------|
-| `type` | string | Yes | Measurement type | `"volumetric"`, `"water_pumped"`, `"pressure"`, `"flow"` |
-| `operator` | string | Yes | Comparison operator | `"gte"` (≥), `"lte"` (≤), `"gt"` (>), `"lt"` (<) |
+| `type` | string | Yes | Measurement type | `"volumetric"`, `"ratio"` (fw 1.10+), `"pumped"`, `"pressure"`, `"flow"` |
+| `operator` | string | Yes | Comparison operator | `"gte"` (≥) or `"lte"` (≤) only — lowercase |
+
+> **Only `gte` and `lte` exist.** Firmware maps any other operator string (`"gt"`, `"lt"`, `"GTE"`) to `lte`, so a volumetric `"gt"` target fires at t=0. Unknown `type` strings are dropped silently.
 | `value` | number | Yes | Threshold value | Depends on type |
 
 ---
@@ -73,7 +75,36 @@ Exit when scale weight reaches target.
 
 ---
 
-### 2. Water Pumped (`"water_pumped"`)
+### 1b. Ratio (`"ratio"`, firmware 1.10+)
+
+Exit when scale weight reaches `value × dose`, where `dose` is the profile's top-level `"dose"` field (grams).
+
+- Same scale requirement and brew-by-weight behaviour as volumetric
+- Value is the **ratio multiplier** (e.g. `2.0` for 1:2), not grams
+- **Requires a profile `dose`.** With no dose (or 0) the firmware skips the target silently and the phase runs to its full duration. `manage_profile` refuses ratio targets without a dose — pass `dose` (the basket size from `user-setup.md`)
+- Adjusting the dose on the machine rescales the stop automatically, which a gram target cannot do
+- Still pair it with a `pumped` backstop (see below), exactly as for volumetric
+
+```json
+{
+  "dose": 18,
+  "phases": [
+    {
+      "name": "Extraction",
+      "targets": [
+        { "type": "ratio", "operator": "gte", "value": 2.0 },
+        { "type": "pumped", "operator": "gte", "value": 110 }
+      ]
+    }
+  ]
+}
+```
+
+Prefer ratio when the machine runs firmware 1.10+; fall back to a `dose × ratio` gram volumetric target on older firmware.
+
+---
+
+### 2. Water Pumped (`"pumped"`)
 
 Exit when X ml of water has been pumped.
 
@@ -89,7 +120,7 @@ Exit when X ml of water has been pumped.
 ```json
 "targets": [
   {
-    "type": "water_pumped",
+    "type": "pumped",
     "operator": "gte",
     "value": 40
   }
@@ -248,7 +279,7 @@ This will stop the phase when:
 ### Standard Extraction Stop (no scale)
 ```json
 "targets": [
-  { "type": "water_pumped", "operator": "gte", "value": 50 }
+  { "type": "pumped", "operator": "gte", "value": 50 }
 ]
 ```
 
@@ -270,7 +301,7 @@ This will stop the phase when:
 ### Pre-infusion Complete
 ```json
 "targets": [
-  { "type": "water_pumped", "operator": "gte", "value": 15 },
+  { "type": "pumped", "operator": "gte", "value": 15 },
   { "type": "pressure", "operator": "gte", "value": 4 }
 ]
 ```

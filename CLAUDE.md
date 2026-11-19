@@ -131,7 +131,7 @@ Use `/new-coffee` — it owns the full workflow: research, grind map lookup, rec
 
 Use `/gaggimate-profiles` — it owns the full workflow: gathering info, selecting patterns, generating JSON, explaining choices, uploading, and saving to `coffees/`. See the skill for details.
 
-**Volumetric targets must match the user's dose × ratio.** Check `user-setup.md` for basket size. Library profiles in `PROFILE_LIBRARY.md` are sized for 22g.
+**Volumetric targets must match the user's dose × ratio.** Check `user-setup.md` for basket size. Library profiles in `PROFILE_LIBRARY.md` are sized for 22g. On firmware 1.10+ a `ratio` target with a top-level profile `dose` does this on the device instead (see `knowledge/GAGGIMATE_PROFILE_CREATION_GUIDE.md`).
 
 ### 4. Shot Feedback & Dialing Loop
 
@@ -155,7 +155,7 @@ You have access to Gaggimate MCP tools for:
 
 ## Important Notes
 
-- **Weight anomalies**: The BT scale often produces artifacts — spikes, drops to 0g, or null readings near end-of-shot. Never ask the user for the weight. Estimate dose out from the last stable weight sample, or fall back to `total_volume_ml × 0.82` (puck absorption). A ±2g estimate is fine for diagnosis and feedback.
+- **Weight anomalies**: The BT scale often produces artifacts — spikes, drops to 0g, or null readings near end-of-shot. Never ask the user for the weight. Estimate dose out from the last stable weight sample, or fall back to `total_volume_ml × 0.82` (puck absorption). A ±2g estimate is fine for diagnosis and feedback. From firmware 1.10 the shot header's final weight is the highest plausible reading (single-sample spikes rejected), so it survives a cup lifted at the end; per-sample artifacts still occur.
 - **Temperature telemetry is the boiler sensor, not the brew water**: On single-boiler machines like the Gaggia Classic Pro and Rancilio Silvia, the GaggiMate temperature probe sits on the boiler near the cold-water inlet. During a shot, incoming water makes the reading dip and rebound (a 2–4°C swing is normal), and that swing does **not** reflect the temperature of the water leaving the group head. Don't diagnose a shot, explain its taste, or design a profile around temperature changes *during* the shot. What matters is that the reading was stable at the setpoint *before* the shot started (a sign the machine was heat-soaked). Treat the profile setpoint as the brew temperature for recommendations.
 - **Profile uploads**: Always confirm with user before uploading a new profile ("I've created a bloom profile for this natural Ethiopian—shall I upload it to your machine?")
 - **Personal taste**: Conventional wisdom isn't always right. If a user prefers 1:4 ratios, help them optimize for that, don't push them toward "correct" ratios.
@@ -164,7 +164,15 @@ You have access to Gaggimate MCP tools for:
 ### Firmware 1.8.0 semantic traps
 
 - **`evt:status.bt` semantic flip**: pre-1.8.0 this field reflected `settings.isVolumetricTarget()`; in 1.8.0 it reflects `profile.isVolumetric()` — future `diagnose_connection`-style extensions reading this field must account for the flip.
-- **Shot history retention**: 1.8.0 replaced `MAX_HISTORY_ENTRIES = 100` (pre-1.8.0 count cap) with a `MIN_FREE_SPACE_BYTES = 500 KB` free-space floor; capacity purge also deletes the companion `.json` sidecar, so old `shot_id` references in `grind-map.md` may orphan silently.
+- **Shot history retention** (unchanged in 1.10): 1.8.0 replaced `MAX_HISTORY_ENTRIES = 100` (pre-1.8.0 count cap) with a `MIN_FREE_SPACE_BYTES = 500 KB` free-space floor; capacity purge also deletes the companion `.json` sidecar, so old `shot_id` references in `grind-map.md` may orphan silently.
+
+### Firmware 1.10 changes
+
+- **`ratio` stop target + profile `dose`**: a ratio target stops at `value × dose` g and is silently skipped when the profile has no dose. `manage_profile` takes `dose`, preserves it on update, and refuses ratio targets without one.
+- **Auto `doseIn`**: when a profile has a dose, firmware writes it to the shot notes' `doseIn` — it is the profile dose, not a weighed one.
+- **Selected profile can't be deleted**; select another first. Backflush and Descaling system profiles are auto-created and undeletable.
+- **Scale drop mid-shot**: stable 1.10 still leaves a volumetric/ratio target unable to fire (flow-estimation fallback is nightly-only), so keep `pumped` backstops.
+- **Shot log v8**: same 30-byte samples as v7; new systemInfo bits 0x20–0x100 are not yet parsed by the MCP.
 
 ## Core Rules
 

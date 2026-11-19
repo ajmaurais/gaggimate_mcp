@@ -23,6 +23,7 @@ Quick-reference card for Gaggimate profile JSON structure. For full profile crea
   "type": "pro",
   "description": "Optional description of the profile",
   "temperature": 93,
+  "dose": 18,
   "phases": [...]
 }
 ```
@@ -33,6 +34,7 @@ Quick-reference card for Gaggimate profile JSON structure. For full profile crea
 | `type` | string | Yes | Profile complexity level | `"simple"` or `"pro"` |
 | `description` | string | No | Optional notes about the profile | Any string |
 | `temperature` | number | Yes | Global target temperature in °C | 70-100 (typical: 88-96) |
+| `dose` | number | No (fw 1.10+) | Dose in grams. Multiplies `ratio` targets; auto-written to the shot notes' `doseIn` | 1-100 (= basket size) |
 | `phases` | array | Yes | Ordered list of extraction phases | Array of phase objects |
 
 ---
@@ -114,20 +116,23 @@ Quick-reference card for Gaggimate profile JSON structure. For full profile crea
 
 | Field | Type | Required | Description | Valid Values |
 |-------|------|----------|-------------|--------------|
-| `type` | string | Yes | Measurement type | `"volumetric"`, `"pumped"`, `"pressure"`, `"flow"` |
-| `operator` | string | Yes | Comparison operator | `"gte"` (>=), `"lte"` (<=), `"gt"` (>), `"lt"` (<) |
+| `type` | string | Yes | Measurement type | `"volumetric"`, `"ratio"` (fw 1.10+), `"pumped"`, `"pressure"`, `"flow"` |
+| `operator` | string | Yes | Comparison operator | `"gte"` (>=) or `"lte"` (<=) only — lowercase |
 | `value` | number | Yes | Threshold value | Depends on type |
 
 ### Target Types
 
-- **Volumetric** — Exit at scale weight (requires BT scale). Most common for final shot weight.
+- **Volumetric** — Exit at scale weight in grams (requires BT scale). Most common for final shot weight.
+- **Ratio** (firmware 1.10+) — Exit at `value × dose` grams of scale weight, e.g. `value: 2.0` with `"dose": 18` stops at 36 g. Same scale requirement and brew-by-weight behaviour as volumetric. **Requires a top-level `dose`:** with no dose (or 0) the firmware silently skips the target and the phase runs its full duration. `manage_profile` refuses a ratio target without a dose. Adjusting the dose on the machine rescales the stop, so prefer ratio over a hand-computed gram target when the dose may change.
 - **Pumped** — Exit after X ml pumped. Scale-independent. (The token is `"pumped"` — firmware profiles and `phase_exits` telemetry both use it; an earlier revision of this guide said `"water_pumped"`, which is wrong.)
 - **Pressure** — Exit when pressure crosses threshold (above or below).
 - **Flow** — Exit when flow crosses threshold.
 
 Multiple targets per phase use **OR logic** — phase exits when ANY condition is met.
 
-> **Always pair long volumetric phases with a `pumped` backstop.** If the BT scale drops mid-shot (a documented Bookoo/Gaggimate failure mode), a volumetric target can never fire and the phase runs to its full duration timeout — potentially 3× the intended beverage. Add `{"type": "pumped", "operator": "gte", "value": N}` where N clears a normal shot's total pumped volume with ~15–20% margin (observed normal totals for a 22g/55g shot: ~90–115 ml → backstop 130). Confirmed live on-device Jul 2026.
+> **Operators are `"gte"` and `"lte"` only.** The firmware parser maps any other string (`"gt"`, `"lt"`, `"GTE"`) to **`lte`**, so `{"type": "volumetric", "operator": "gt", "value": 36}` fires at t=0 (0 g ≤ 36). Earlier revisions of this guide listed `gt`/`lt`; they are not supported.
+
+> **Always pair long volumetric phases with a `pumped` backstop.** If the BT scale drops mid-shot (a documented Bookoo/Gaggimate failure mode), a volumetric target can never fire and the phase runs to its full duration timeout — potentially 3× the intended beverage. Add `{"type": "pumped", "operator": "gte", "value": N}` where N clears a normal shot's total pumped volume with ~15–20% margin (observed normal totals for a 22g/55g shot: ~90–115 ml → backstop 130). Confirmed live on-device Jul 2026. Applies equally to `ratio` targets. Still required on the stable 1.10 release: the mid-shot switch to flow-estimated weight when a scale drops exists only in nightly builds (`NIGHTLY_BUILD`).
 
 ### Firmware behaviors observed on-device (Jul 2026, fw 1.8.0)
 
@@ -135,6 +140,14 @@ Multiple targets per phase use **OR logic** — phase exits when ANY condition i
 - **`transition.duration` above the documented 10s max executes correctly** — 38–40s linear declines run as authored (telemetry-verified). The 0–10s range in the transition table is stale documentation for ramp-style transitions, not a firmware limit.
 - **A pressure exit on the first phase can fire at t=0 from residual boiler pressure — start with a 2 s time-only prefill.** After a flush or a previous shot the brew solenoid seals the boiler, and heating can leave 2–3+ bar on the sensor before the next shot starts. A first phase with a low pressure target (e.g. a fill phase with `{"type": "pressure", "operator": "gte", "value": 2.5}`) then exits immediately, the fill is skipped, and the next phase does the filling instead. If that next phase is a pressure-mode soak with `flow: 0` (no flow cap), the pump floods the puck at full speed (~8 ml/s) and eats the soak's timer. The residual pressure bleeds off within ~1 s once the valve opens. **Rule:** when a pressure-capped pre-infusion uses a pressure exit, put a ~2 s phase with **no targets** in front of it (same pump settings as the fill, e.g. flow 5 ml/s, pressure 3), and give the soak a flow cap (e.g. `flow: 5`) as a backstop. Time-based first phases (e.g. Adaptive v2's flow prefill) are unaffected. Confirmed on-device Nov 2026, fw 1.8.0 (shots 452/453 started at 3.0–3.1 bar and skipped Fill; 451 started at 0.9 bar and ran normally).
 - **A pump-off phase encodes as `{"target": "flow", "pressure": 0, "flow": 0}`** — this is how the working on-device bloom/soak phases are written; `"power"`/0/0 also appears in older examples but flow/0/0 is the pattern the current firmware profiles use.
+
+### Firmware 1.10 changes (from source, Nov 2026 — not yet verified on-device)
+
+- **`ratio` target + top-level `dose`** — see Target Types above. A ratio stop is recorded as exit reason 9; `analyze_shot` reports it as `exit_reason_type: "ratio"`.
+- **Dose is auto-written to shot notes** — when a shot is saved and its profile has a dose, firmware sets the notes' `doseIn` (unless already set). Treat it as the profile dose, not a measured one.
+- **The selected profile cannot be deleted** — select another profile first; `manage_profile` delete explains this instead of the firmware's bare "Delete failed".
+- **System profiles** — firmware auto-creates undeletable Backflush and Descaling profiles (`utility: true`); they appear in `manage_profile` list.
+- **Final shot weight** — the shot header's final weight is now the highest plausible scale reading (single-sample spikes rejected) instead of the last reading, so a cup lifted at the end no longer zeroes it. Per-sample weight artifacts still occur.
 
 ---
 

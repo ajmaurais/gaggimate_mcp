@@ -3,6 +3,8 @@
 > **Source**: GaggiMate firmware built-in profile by modsmthng (GM#0031, GaggiMate Owner)
 > **Version**: vIT3_0_8 (current) — 5-phase, declining flow, pressure-targeted ramp
 > **Profile files**: `profile_files/Automatic Pro vIT3_0_8 {dose}g.json` (16g, 18g, 20g, 22g)
+>
+> **Firmware 1.10 note**: v1.10 ships a different seed profile, **"Direct Lever [Automatic Pro] v3.5"** (`data/p/auto.json` upstream; 93 °C, 41 g volumetric stop on its final phase, no profile dose). It is installed only on a fresh USB flash: over-the-air updates never touch existing profiles, so a machine updated over the air keeps whatever Automatic Pro version it already had. This guide documents vIT3_0_8; v3.5 has not been analysed here.
 
 ## Overview
 

@@ -68,6 +68,8 @@ Always output complete, valid JSON with ALL required fields:
 
 **Volumetric target:** Always set to `dose × ratio` using the user's basket size from `user-setup.md`. Library profiles in `PROFILE_LIBRARY.md` are sized for 22g.
 
+**Dose and ratio targets (firmware 1.10+):** Add a top-level `"dose"` (the basket size) to the profile — in the repo JSON *and* as the `dose` argument to `manage_profile`, which keeps it on later updates. Firmware then writes it to each shot's notes as `doseIn`. A `{"type": "ratio", "operator": "gte", "value": 2.0}` target stops at `dose × value` grams and rescales if the dose is adjusted on the machine; it needs that dose, or the firmware skips it. Ratio targets are not yet verified on the user's machine — keep the gram volumetric target as the default until they are. Operators are `gte`/`lte` only. See [STOP_CONDITIONS.md](references/STOP_CONDITIONS.md).
+
 **Duration vs volumetric stop:** On phases with a volumetric stop condition, the volumetric target controls the final cup weight — it's the real exit condition. The phase duration is a safeguard (timeout) in case something goes wrong (choked puck, scale disconnect). Set duration generously — at least 1.5× the expected time to reach the volumetric target — so it never cuts the shot short under normal conditions.
 
 ### Step 5: Explain the Profile
@@ -122,7 +124,7 @@ After saving to repo, confirm with user then upload:
 1. **Always output complete, valid JSON** that can be directly imported
 2. **Include all required fields** - don't omit any phase properties
 3. **Use sensible defaults** - valve: 1, adaptive: true for most cases
-4. **Add a volumetric target** on the final extraction phase (if scale available)
+4. **Add a volumetric target** on the final extraction phase (if scale available), plus a `pumped` backstop
 5. **Explain your choices** after the JSON
 6. **Save to `coffees/` directory** alongside the coffee's README.md (repo first)
 7. **Upload to device** via MCP after user confirms (device second)
