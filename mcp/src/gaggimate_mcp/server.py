@@ -693,8 +693,8 @@ async def analyze_shot(shot_id: str) -> str:
             scalePermanentlyLost, highScaleDelay, estimatedScaleDelayMs,
             delayReviewHint, delayReviewReason, delayReviewMs, prediction,
             targetCalcValues) PLUS two Python-side fields:
-            exit_reason_type (Literal["weight", "volumetric", "pressure",
-            "flow", "pumped", "duration", "unknown"]) and
+            exit_reason_type (Literal["weight", "volumetric", "ratio",
+            "pressure", "flow", "pumped", "duration", "unknown"]) and
             unavailable_reason (Optional[Literal["profile_unavailable"]];
             always present, null when exit_reason_type != "unknown"). On
             profile-fetch failure (device offline, missing UUID, profile
@@ -745,8 +745,21 @@ async def analyze_shot(shot_id: str) -> str:
             # Cast raw device JSON to ProfileData TypedDict (no validation —
             # accepts power-mode profiles that the Pydantic model rejects).
             profile_data: ProfileData = profile_snapshot  # type: ignore[assignment]
-            phase_exits = classify_phase_exits(shot_data, profile_data)
-            auto_delay = estimate_auto_delay(shot_data, profile_data)
+            # Firmware 1.10 ratio targets resolve against the shot's notes
+            # doseIn (falling back to the profile dose), like the web UI.
+            dose_in = None
+            if _has_ratio_target(profile_snapshot.get("phases") or []):
+                try:
+                    notes = await ws_client.get_shot_notes(normalized_id)
+                    dose_in = float((notes or {}).get("doseIn") or 0) or None
+                except (GaggimateError, TypeError, ValueError) as notes_exc:
+                    logger.warning(
+                        "analyze_shot_notes_dose_unavailable",
+                        shot_id=shot_id,
+                        error=str(notes_exc),
+                    )
+            phase_exits = classify_phase_exits(shot_data, profile_data, dose_in=dose_in)
+            auto_delay = estimate_auto_delay(shot_data, profile_data, dose_in=dose_in)
         except Exception as profile_exc:
             logger.warning(
                 "analyze_shot_profile_unavailable",

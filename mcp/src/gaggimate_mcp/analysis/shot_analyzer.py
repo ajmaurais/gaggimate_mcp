@@ -65,6 +65,7 @@ class PhaseExitReason(TypedDict, total=False):
     exit_reason_type: Literal[
         "weight",
         "volumetric",
+        "ratio",
         "pressure",
         "flow",
         "pumped",
@@ -458,13 +459,75 @@ def _get_last_non_extended_index(samples: Sequence[Mapping[str, Any]]) -> int:
     return len(samples) - 1
 
 
+def _is_weight_type(type_: Any) -> bool:
+    """Port of ``isWeightType`` (exitReasons.js @ gaggimate v1.10.0).
+
+    Firmware 1.10 ``ratio`` targets are resolved to grams before analysis
+    (see :func:`_resolve_ratio_targets`), so they behave like weight targets.
+    """
+    return type_ in ("volumetric", "weight", "ratio")
+
+
+def _resolve_ratio_targets(
+    profile: Any, dose_in: Optional[float] = None
+) -> Any:
+    """Port of ``resolveRatioTargets`` (shotAnalysis.js @ gaggimate v1.10.0).
+
+    Converts each ``ratio`` target's multiplier into grams using the shot's
+    dose: the shot notes' ``doseIn`` first, then the profile ``dose``. The
+    original multiplier is kept under ``ratio``. Without a dose the firmware
+    skips ratio targets, so they are dropped here too. Returns the input
+    unchanged when it has no ratio targets; never mutates it.
+    """
+    if not isinstance(profile, Mapping):
+        return profile
+    phases = profile.get("phases") or []
+    if not any(
+        isinstance(t, Mapping) and t.get("type") == "ratio"
+        for p in phases
+        if isinstance(p, Mapping)
+        for t in (p.get("targets") or [])
+    ):
+        return profile
+
+    dose = 0.0
+    for candidate in (dose_in, profile.get("dose")):
+        try:
+            value = float(candidate)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(value) and value > 0:
+            dose = value
+            break
+
+    resolved_phases = []
+    for phase in phases:
+        if not isinstance(phase, Mapping):
+            resolved_phases.append(phase)
+            continue
+        targets = []
+        for target in phase.get("targets") or []:
+            if not (isinstance(target, Mapping) and target.get("type") == "ratio"):
+                targets.append(target)
+            elif dose > 0:
+                ratio = _coerce_number(target.get("value"))
+                targets.append({**target, "value": ratio * dose, "ratio": ratio})
+        resolved_phases.append({**phase, "targets": targets})
+    return {**profile, "phases": resolved_phases}
+
+
 def _format_stop_reason(type_: Optional[str]) -> str:
-    """Direct port of ``formatStopReason`` (JS lines 181-195)."""
+    """Direct port of ``formatStopReason`` (JS lines 181-195).
+
+    ``ratio`` → ``"Ratio Stop"`` added per targetMatching.js @ v1.10.0.
+    """
     if not type_:
         return ""
     t = type_.lower()
     if t == "duration":
         return "Time Stop"
+    if t == "ratio":
+        return "Ratio Stop"
     if t == "pumped":
         return "Water Drawn Stop"
     if t in ("volumetric", "weight"):
@@ -616,6 +679,7 @@ def _build_default_phase_exit(
 def _run_phase_analysis(
     raw_shot: "ShotData",
     profile_snapshot: ProfileData,
+    dose_in: Optional[float] = None,
 ) -> dict[str, Any]:
     """Internal port of ``calculateShotMetrics`` (JS lines 208-991).
 
@@ -669,6 +733,9 @@ def _run_phase_analysis(
     SCALE_DELAY_MS = 200
     SENSOR_DELAY_MS = 200
     IS_AUTO_ADJUSTED = True
+
+    # shotAnalysis.js @ v1.10.0: ratio targets become gram targets up front.
+    profile_snapshot = _resolve_ratio_targets(profile_snapshot, dose_in)
 
     # JS:263-266 — auto-delay accumulators consumed at JS:893-904 to derive
     # ``usedSettings``. Surfaced through this helper so estimate_auto_delay
@@ -929,7 +996,7 @@ def _run_phase_analysis(
                         p_val: float, f_val: float, w_val: float, pumped: float, delay_ms: float
                     ) -> Optional[dict]:
                         for tgt in profile_targets:
-                            is_wt = tgt.get("type") in ("volumetric", "weight")
+                            is_wt = _is_weight_type(tgt.get("type"))
                             if is_wt and not is_brew_by_weight:
                                 continue
                             # JS:407 — scale-lost check site #1
@@ -983,7 +1050,7 @@ def _run_phase_analysis(
                         next_dt = (next_sample["t"] - anchor["t"]) / 1000.0
 
                         for tgt in profile_targets:
-                            is_wt = tgt.get("type") in ("volumetric", "weight")
+                            is_wt = _is_weight_type(tgt.get("type"))
                             if is_wt and not is_brew_by_weight:
                                 continue
                             # JS:447 — scale-lost check site #2
@@ -1105,7 +1172,7 @@ def _run_phase_analysis(
                         for tgt in profile_targets:
                             if match:
                                 break
-                            is_wt = tgt.get("type") in ("volumetric", "weight")
+                            is_wt = _is_weight_type(tgt.get("type"))
                             if is_wt and not is_brew_by_weight:
                                 continue
                             # JS:545 — scale-lost check site #3
@@ -1180,7 +1247,7 @@ def _run_phase_analysis(
                         # bucket based on exit type. Only accumulated when
                         # IS_AUTO_ADJUSTED (always True in this port).
                         if IS_AUTO_ADJUSTED:
-                            if exit_type in ("weight", "volumetric"):
+                            if _is_weight_type(exit_type):
                                 sum_scale_delay += match["delayMs"]
                                 count_scale_hits += 1
                             else:
@@ -1195,7 +1262,7 @@ def _run_phase_analysis(
                             match_step = js_round(match["delayMs"] / s_interval)
 
                             for tgt in profile_targets:
-                                is_wt = tgt.get("type") in ("volumetric", "weight")
+                                is_wt = _is_weight_type(tgt.get("type"))
                                 if is_wt and not is_brew_by_weight:
                                     continue
                                 # JS:624 — scale-lost check site #4
@@ -1284,7 +1351,7 @@ def _run_phase_analysis(
                             (
                                 t
                                 for t in profile_targets
-                                if t.get("type") in ("weight", "volumetric")
+                                if _is_weight_type(t.get("type"))
                             ),
                             None,
                         )
@@ -1391,7 +1458,7 @@ def _run_phase_analysis(
                             (
                                 t
                                 for t in profile_targets
-                                if t.get("type") in ("weight", "volumetric")
+                                if _is_weight_type(t.get("type"))
                             ),
                             None,
                         )
@@ -1515,6 +1582,7 @@ def _run_phase_analysis(
 def classify_phase_exits(
     raw_shot: "ShotData",
     profile_snapshot: ProfileData,
+    dose_in: Optional[float] = None,
 ) -> list[PhaseExitReason]:
     """Classify why each phase ended.
 
@@ -1526,14 +1594,18 @@ def classify_phase_exits(
 
     See ``_run_phase_analysis`` for the full algorithm port (JS lines
     208-991), helper composition, scale-lost-flag wiring, and constraints.
+
+    ``dose_in`` (grams, from the shot notes) resolves firmware 1.10
+    ``ratio`` targets; when absent the profile ``dose`` is used.
     """
-    return _run_phase_analysis(raw_shot, profile_snapshot)["phases"]
+    return _run_phase_analysis(raw_shot, profile_snapshot, dose_in)["phases"]
 
 
 def estimate_auto_delay(
     raw_shot: "ShotData",
     profile_snapshot: ProfileData,
     manual_delay_ms: Optional[int] = None,
+    dose_in: Optional[float] = None,
 ) -> AutoDelayEstimate:
     """Estimate the auto scale-delay for a shot.
 
@@ -1563,7 +1635,7 @@ def estimate_auto_delay(
             unavailable_reason=None,
         )
 
-    analysis = _run_phase_analysis(raw_shot, profile_snapshot)
+    analysis = _run_phase_analysis(raw_shot, profile_snapshot, dose_in)
     settings = analysis["auto_delay_settings"]
     scale_delay_ms = settings.get("scaleDelayMs")
 
