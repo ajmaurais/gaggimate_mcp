@@ -151,7 +151,8 @@ async def manage_profile(
               the fields you want to change. Requires profile_id or profile_name to identify
               the profile. Omitted fields will keep their existing values.
             - 'delete': Delete an existing profile (SAFETY: Only AI-created profiles
-              with ' [AI]' suffix can be deleted. Requires confirm_delete=True)
+              with ' [AI]' suffix can be deleted. Requires confirm_delete=True.
+              The currently selected profile cannot be deleted; select another first)
             - 'select': Activate a profile on the device (requires profile_id or
               profile_name, but not both). Pre-validates existence via load, then
               sends req:profiles:select, and returns the updated profile list.
@@ -484,6 +485,16 @@ async def manage_profile(
                     "error": f"Cannot delete profile '{profile_label}'. "
                              f"Only AI-created profiles (ending with '{ai_suffix}') can be deleted by the agent. "
                              "This protects user-created profiles from accidental deletion."
+                })
+
+            # Safety check 4: firmware 1.10+ refuses to delete the selected
+            # profile and answers only "Delete failed"; explain it instead.
+            if existing.get("selected"):
+                return json.dumps({
+                    "success": False,
+                    "error": f"Cannot delete profile '{profile_label}' because it is the "
+                             "currently selected profile on the machine. Select a different "
+                             "profile first (manage_profile action='select'), then delete it."
                 })
 
             # All safety checks passed - delete the profile
