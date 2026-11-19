@@ -99,6 +99,37 @@ def _get_error_suggestion(error: GaggimateError) -> str:
     return suggestions.get(error.code, "Please check the error message and try again.")
 
 
+def _has_ratio_target(phases: list) -> bool:
+    """True if any phase carries a firmware 1.10+ ``ratio`` stop target."""
+    return any(
+        isinstance(target, dict) and target.get("type") == "ratio"
+        for phase in phases
+        if isinstance(phase, dict)
+        for target in (phase.get("targets") or [])
+    )
+
+
+def _dose_error(dose: Optional[float], phases: list) -> Optional[str]:
+    """Validate a profile dose against its phases; return an error message or None.
+
+    Firmware 1.10 multiplies a ``ratio`` target by the profile dose and silently
+    skips the target when the dose is 0 or missing, so the phase would run to
+    its full duration. Refuse that combination instead of uploading it.
+    """
+    if dose is not None:
+        if isinstance(dose, bool) or not isinstance(dose, (int, float)):
+            return "dose must be a number of grams"
+        if not 1 <= dose <= 100:
+            return "dose must be between 1 and 100 grams"
+    if _has_ratio_target(phases) and not dose:
+        return (
+            "Profile has a 'ratio' target but no dose. Firmware skips ratio "
+            "targets when the profile dose is 0, so the phase would run to its "
+            "full duration. Pass dose (grams), or use a 'volumetric' target."
+        )
+    return None
+
+
 @mcp.tool()
 async def manage_profile(
     action: str,
@@ -106,7 +137,8 @@ async def manage_profile(
     profile_name: Optional[str] = None,
     temperature: Optional[float] = None,
     phases: Optional[Union[str, list]] = None,
-    confirm_delete: bool = False
+    confirm_delete: bool = False,
+    dose: Optional[float] = None,
 ) -> str:
     """Manage espresso brewing profiles on the Gaggimate espresso machine.
 
@@ -135,6 +167,10 @@ async def manage_profile(
             whereas "[AI] Amizade" would sort all AI profiles together alphabetically.
         temperature: Water temperature in Celsius, typically 88-96°C (required for 'create',
             optional for 'update' - omit to keep existing value)
+        dose: Profile dose in grams, 1-100 (firmware 1.10+). Optional for 'create'
+            and 'update'; on 'update', omit to keep the existing dose. Required
+            whenever any phase uses a 'ratio' target, which the firmware multiplies
+            by this dose (e.g. dose 18 + ratio 2.0 stops at 36 g).
         phases: Array of brewing phases (required for 'create', optional for 'update' -
             omit to keep existing phases). Each phase object:
             - name (str): Phase display name (e.g., 'Pre-infusion', 'Extraction', 'Decline')
@@ -151,7 +187,9 @@ async def manage_profile(
                 - duration (int): Transition duration in seconds
                 - adaptive (bool): Whether transition adapts to conditions
             - targets (array, optional): Stop conditions to exit phase early:
-                - type (str): 'pressure', 'flow', 'volumetric', or 'pumped'
+                - type (str): 'pressure', 'flow', 'volumetric', 'ratio', or 'pumped'
+                  ('ratio' needs firmware 1.10+ and a profile dose; value is the
+                  brew ratio multiplier, e.g. 2.0)
                 - operator (str): 'gte' (>=) or 'lte' (<=)
                 - value (float): Threshold value
 
@@ -258,13 +296,18 @@ async def manage_profile(
                         "error": f"Phase {idx} 'duration' must be a number"
                     })
 
+            dose_error = _dose_error(dose, phases_list)
+            if dose_error:
+                return json.dumps({"success": False, "error": dose_error})
+
             # Create new profile
             saved_profile = await ws_client.create_or_update_profile(
                 label=profile_name,
                 temperature=temperature,
                 phases=phases_list,
                 profile_id=None,
-                profile_type="pro"
+                profile_type="pro",
+                dose=dose,
             )
 
             # Save version locally
@@ -371,13 +414,24 @@ async def manage_profile(
                 # Use existing phases
                 final_phases = existing.get("phases", [])
 
+            # Keep the device's dose unless the caller overrides it. The
+            # payload is rebuilt from scratch, so dropping it here would zero
+            # the dose and make firmware skip every ratio target.
+            final_dose = dose if dose is not None else existing.get("dose")
+            if not final_dose:
+                final_dose = None  # firmware serialises "no dose" as 0
+            dose_error = _dose_error(final_dose, final_phases)
+            if dose_error:
+                return json.dumps({"success": False, "error": dose_error})
+
             # Update profile
             saved_profile = await ws_client.create_or_update_profile(
                 label=final_name,
                 temperature=final_temperature,
                 phases=final_phases,
                 profile_id=target_id,
-                profile_type=existing_type
+                profile_type=existing_type,
+                dose=final_dose,
             )
 
             # Save version locally

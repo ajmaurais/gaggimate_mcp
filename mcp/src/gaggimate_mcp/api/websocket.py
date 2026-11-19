@@ -262,7 +262,8 @@ class GaggimateWebSocketClient:
         temperature: float,
         phases: list[dict],
         profile_id: Optional[str] = None,
-        profile_type: str = "pro"
+        profile_type: str = "pro",
+        dose: Optional[float] = None,
     ) -> dict:
         """Create or update a profile with simplified parameters.
 
@@ -272,6 +273,9 @@ class GaggimateWebSocketClient:
             phases: List of phase dictionaries
             profile_id: Existing profile ID (None to create new)
             profile_type: Profile type ('simple' or 'pro'), defaults to 'pro'
+            dose: Profile dose in grams (firmware 1.10+). Ratio targets are
+                multiplied by this; firmware skips a ratio target when the
+                dose is 0 or absent. Omitted from the payload when None.
 
         Returns:
             Saved profile dictionary
@@ -314,6 +318,9 @@ class GaggimateWebSocketClient:
                 for phase in phases
             ],
         }
+
+        if dose is not None:
+            profile["dose"] = dose
 
         if profile_id:
             profile["id"] = profile_id
